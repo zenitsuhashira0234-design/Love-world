@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LOVE WORLD</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;overflow:hidden;font-family:Arial;background:#8bd5ef}
+canvas{display:block}
+#top{position:fixed;top:10px;left:10px;color:white;background:#17243bcc;padding:12px;border-radius:12px}
+#controls{position:fixed;bottom:20px;left:15px;display:grid;grid-template-columns:55px 55px 55px;gap:5px}
+button{border:0;border-radius:12px;padding:15px;background:white;font-weight:bold;font-size:18px}
+#chat{position:fixed;right:10px;bottom:15px;width:190px;background:#17243be8;padding:10px;border-radius:12px}
+#log{height:90px;overflow:auto;color:white;font-size:12px}
+input{width:100%;padding:10px;border-radius:8px;border:0}
+#chat button{font-size:13px;padding:9px;margin-top:5px;width:100%}
+</style>
+</head>
+<body>
+<div id="top">❤️ LOVE WORLD<br><span id="status">Connecting...</span></div>
+
+<div id="controls">
+<div></div><button data-d="up">⬆️</button><div></div>
+<button data-d="left">⬅️</button>
+<button data-d="down">⬇️</button>
+<button data-d="right">➡️</button>
+</div>
+
+<div id="chat">
+<div id="log">LOVE WORLD में स्वागत है!</div>
+<input id="msg" placeholder="कुछ लिखो...">
+<button onclick="sendChat()">Send Chat</button>
+<button onclick="askAI()">🤖 AI दोस्त से बात</button>
+</div>
+
+<script type="module">
+import * as THREE from
+"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js";
+
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x8bd5ef);
+scene.fog=new THREE.Fog(0x8bd5ef,35,100);
+
+const camera=new THREE.PerspectiveCamera(
+60,innerWidth/innerHeight,.1,200
+);
+
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0xffffff,0x557744,2));
+
+const sun=new THREE.DirectionalLight(0xffffff,2);
+sun.position.set(10,20,10);
+scene.add(sun);
+
+function box(x,y,z,a,b,c,color){
+const m=new THREE.Mesh(
+new THREE.BoxGeometry(a,b,c),
+new THREE.MeshStandardMaterial({color})
+);
+m.position.set(x,y,z);
+scene.add(m);
+return m;
+}
+
+// जमीन
+box(0,-.2,0,100,.3,100,0x65a65b);
+
+// सड़क
+box(0,0,0,8,.1,100,0x444955);
+box(0,.01,0,100,.1,8,0x444955);
+
+// घर
+for(let i=-3;i<=3;i++){
+box(i*12,2,-18,7,4,7,0xf2c39c);
+box(i*12,4.7,-18,8,1.5,8,0x9b526c);
+}
+
+// पेड़
+for(let i=0;i<35;i++){
+let x=(Math.random()-.5)*80;
+let z=(Math.random()-.5)*80;
+if(Math.abs(x)<7||Math.abs(z)<7)continue;
+
+box(x,.8,z,.5,1.6,.5,0x765039);
+
+const tree=new THREE.Mesh(
+new THREE.SphereGeometry(1.5,10,10),
+new THREE.MeshStandardMaterial({color:0x237b43})
+);
+tree.position.set(x,2.5,z);
+scene.add(tree);
+}
+
+// खिलाड़ी
+function makePerson(color){
+const g=new THREE.Group();
+
+const body=new THREE.Mesh(
+new THREE.CapsuleGeometry(.35,.8,4,8),
+new THREE.MeshStandardMaterial({color})
+);
+body.position.y=1;
+g.add(body);
+
+const head=new THREE.Mesh(
+new THREE.SphereGeometry(.28,16,12),
+new THREE.MeshStandardMaterial({color:0xffd0ad})
+);
+head.position.y=1.75;
+g.add(head);
+
+scene.add(g);
+return g;
+}
+
+const player=makePerson(0x3366ff);
+
+// कुछ दूसरे किरदार
+const friends=[];
+for(let i=0;i<4;i++){
+const p=makePerson(0xff77aa);
+p.position.set(i*3-5,0,-7);
+friends.push(p);
+}
+
+// कंट्रोल
+const keys={};
+document.querySelectorAll("[data-d]").forEach(b=>{
+b.onpointerdown=e=>{
+e.preventDefault();
+keys[b.dataset.d]=true;
+};
+b.onpointerup=b.onpointerleave=()=>{
+keys[b.dataset.d]=false;
+};
+});
+
+// कैमरा
+let angle=0;
+let distance=10;
+
+renderer.domElement.addEventListener("pointerdown",e=>{
+renderer.domElement.setPointerCapture(e.pointerId);
+renderer.domElement.dataset.x=e.clientX;
+});
+
+renderer.domElement.addEventListener("pointermove",e=>{
+if(e.buttons===0)return;
+const old=Number(renderer.domElement.dataset.x||e.clientX);
+angle+=(e.clientX-old)*.008;
+renderer.domElement.dataset.x=e.clientX;
+});
+
+let socket;
+let myId=null;
+const others={};
+
+function log(t){
+const l=document.querySelector("#log");
+l.innerHTML+="<br>"+t;
+l.scrollTop=l.scrollHeight;
+}
+
+function connect(){
+const protocol=location.protocol==="https:"?"wss":"ws";
+socket=new WebSocket(protocol+"://"+location.host);
+
+socket.onopen=()=>{
+document.querySelector("#status").textContent="Online";
+};
+
+socket.onmessage=e=>{
+const d=JSON.parse(e.data);
+
+if(d.type==="welcome"){
+myId=d.id;
+d.players.forEach(p=>{
+if(p.id!==myId){
+others[p.id]=makePerson(0xffaa44);
+others[p.id].position.set(p.x,0,p.z);
+}
+});
+}
+
+if(d.type==="move"&&d.player.id!==myId){
+if(!others[d.player.id]){
+others[d.player.id]=makePerson(0xffaa44);
+}
+others[d.player.id].position.set(
+d.player.x,0,d.player.z
+);
+}
+
+if(d.type==="chat"){
+log(d.name+": "+d.message);
+}
+
+if(d.type==="leave"){
+if(others[d.id]){
+scene.remove(others[d.id]);
+delete others[d.id];
+}
+}
+};
+
+socket.onclose=()=>{
+document.querySelector("#status").textContent="Offline";
+setTimeout(connect,3000);
+};
+}
+connect();
+
+let lastSend=0;
+let previous=0;
+
+function animate(t){
+requestAnimationFrame(animate);
+
+const dt=Math.min((t-previous)/1000,.05);
+previous=t;
+
+let x=0,z=0;
+if(keys.up)z-=1;
+if(keys.down)z+=1;
+if(keys.left)x-=1;
+if(keys.right)x+=1;
+
+if(x||z){
+const len=Math.hypot(x,z);
+x/=len;z/=len;
+
+player.position.x+=x*5*dt;
+player.position.z+=z*5*dt;
+
+player.rotation.y=Math.atan2(x,z);
+
+if(t-lastSend>100&&socket?.readyState===1){
+socket.send(JSON.stringify({
+type:"move",
+x:player.position.x,
+z:player.position.z
+}));
+lastSend=t;
+}
+}
+
+// कैमरा खिलाड़ी के पीछे
+camera.position.set(
+player.position.x+Math.sin(angle)*distance,
+7,
+player.position.z+Math.cos(angle)*distance
+);
+camera.lookAt(player.position.x,1,player.position.z);
+
+renderer.render(scene,camera);
+}
+animate(0);
+
+window.sendChat=()=>{
+const input=document.querySelector("#msg");
+const message=input.value.trim();
+if(!message)return;
+
+if(socket?.readyState===1){
+socket.send(JSON.stringify({type:"chat",message}));
+}
+input.value="";
+};
+
+window.askAI=async()=>{
+const input=document.querySelector("#msg");
+const message=input.value.trim();
+if(!message)return;
+
+log("Tum: "+message);
+try{
+const r=await fetch("/api/ai",{
+method:"POST",
+headers:{"Content-Type":"application/json"},
+body:JSON.stringify({
+message,
+character:"Mitra"
+})
+});
+const d=await r.json();
+log("🤖 Mitra: "+(d.reply||"AI jawab nahi de paya"));
+}catch(e){
+log("AI server abhi connect nahi hai.");
+}
+input.value="";
+};
+
+addEventListener("resize",()=>{
+camera.aspect=innerWidth/innerHeight;
+camera.updateProjectionMatrix();
+renderer.setSize(innerWidth,innerHeight);
+});
+</script>
+</body>
+</html>
